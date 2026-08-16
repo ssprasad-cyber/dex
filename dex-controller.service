@@ -1,0 +1,15 @@
+[Unit]
+Description=Phone DeX Controller server
+After=network.target graphical.target
+
+[Service]
+Type=simple
+# Edit these two paths to match where you placed this folder and your user:
+WorkingDirectory=/home/YOUR_USERNAME/dex-controller
+ExecStart=/home/YOUR_USERNAME/dex-controller/venv/bin/python server.py
+Environment=DISPLAY=:0
+Restart=on-failure
+User=YOUR_USERNAME
+
+[Install]
+WantedBy=default.target

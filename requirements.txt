@@ -1,0 +1,9 @@
+flask>=3.0
+flask-socketio>=5.3
+python-socketio>=5.11
+pyautogui>=0.9.54
+mss>=9.0
+Pillow>=10.0
+qrcode>=7.4
+pyperclip>=1.8
+cryptography>=42.0   # only needed if you use DEX_HTTPS=1 (optional — see README)
