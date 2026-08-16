@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>DeX Controller</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+<style>
+  :root{
+    --bg:#0e0f13; --panel:#171922; --accent:#5b8cff; --accent2:#8f6bff;
+    --text:#eef0f5; --muted:#8a8fa3; --danger:#ff5b6e; --good:#4fd68a;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none;}
+  html,body{height:100%; margin:0; overflow:hidden; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  #app{display:flex; flex-direction:column; height:100%;}
+
+  header{display:flex; align-items:center; justify-content:space-between; padding:10px 14px;
+    background:linear-gradient(135deg,var(--accent),var(--accent2)); flex-shrink:0;}
+  header h1{font-size:16px; margin:0; font-weight:700;}
+  #statusWrap{display:flex; align-items:center; gap:8px; font-size:11px; opacity:.95;}
+
+  nav{display:flex; background:var(--panel); flex-shrink:0; overflow-x:auto;}
+  nav button{flex:1; padding:10px 4px; background:none; border:none; color:var(--muted);
+    font-size:12px; font-weight:600; border-bottom:2px solid transparent; white-space:nowrap;}
+  nav button.active{color:var(--text); border-bottom-color:var(--accent);}
+
+  main{flex:1; position:relative; overflow:hidden;}
+  .view{position:absolute; inset:0; display:none; flex-direction:column;}
+  .view.active{display:flex;}
+
+  /* Pad tab */
+  #padHeader{display:flex; align-items:center; justify-content:center; padding:8px 12px 0;}
+  #modeSwitch{display:flex; background:var(--panel); border-radius:999px; padding:3px; gap:2px;}
+  #modeSwitch button{border:none; background:none; color:var(--muted); font-size:12px; font-weight:700;
+    padding:7px 18px; border-radius:999px;}
+  #modeSwitch button.active{background:var(--accent); color:#fff;}
+
+  #padBody{flex:1; position:relative; overflow:hidden;}
+  .subview{position:absolute; inset:0; display:none; flex-direction:column;}
+  .subview.active{display:flex;}
+
+  #trackpad{flex:1; margin:12px; border-radius:18px; background:var(--panel);
+    display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px;
+    touch-action:none; position:relative; overflow:hidden; text-align:center;}
+  #trackpad span{padding:0 30px;}
+  .padrow{display:flex; gap:10px; padding:0 12px 12px;}
+  .padbtn{flex:1; padding:16px; border-radius:14px; background:var(--panel); border:none;
+    color:var(--text); font-size:14px; font-weight:600;}
+  .padbtn:active{background:var(--accent);}
+
+  #kbSub{padding:12px; gap:8px; overflow-y:auto;}
+  #typeArea{flex:1; min-height:70px; margin:0 0 8px; border-radius:16px; background:var(--panel);
+    border:none; color:var(--text); font-size:16px; padding:14px; resize:none; font-family:inherit;}
+  #typeArea::placeholder{color:var(--muted);}
+  .keyrow{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;}
+  .keyrow button{flex:1; min-width:40px; padding:12px 4px; border-radius:10px; background:var(--panel);
+    border:none; color:var(--text); font-size:13px; font-weight:600;}
+  .keyrow button:active{background:var(--accent);}
+
+  .macroRow{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;}
+  .macroChip{padding:10px 14px; border-radius:999px; background:var(--panel); border:none;
+    color:var(--text); font-size:12px; font-weight:600;}
+  .macroChip:active{background:var(--accent);}
+  #addMacroBtn{padding:10px 14px; border-radius:999px; background:none; border:1px dashed var(--muted);
+    color:var(--muted); font-size:12px; font-weight:600;}
+
+  /* Media / System */
+  #mediaView{padding:16px; gap:12px; overflow-y:auto;}
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+  .grid3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;}
+  .card{background:var(--panel); border-radius:16px; padding:16px 8px; text-align:center; font-weight:600; font-size:13px;}
+  .card:active{background:var(--accent);}
+  .card.danger:active{background:var(--danger);}
+  .section-title{color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.05em; margin:14px 0 8px;}
+  #clipArea{width:100%; min-height:60px; border-radius:12px; background:var(--panel); border:none;
+    color:var(--text); font-size:14px; padding:12px; resize:none; font-family:inherit; margin-bottom:8px;}
+  .btnRow{display:flex; gap:10px;}
+  .btnRow button{flex:1; padding:12px; border-radius:12px; background:var(--panel); border:none;
+    color:var(--text); font-weight:600; font-size:13px;}
+  .btnRow button:active{background:var(--accent);}
+
+  /* Presenter tab */
+  #presenterView{padding:16px; gap:14px; overflow-y:auto; align-items:stretch;}
+  .slideRow{display:flex; gap:12px;}
+  .slideBtn{flex:1; padding:26px 10px; border-radius:18px; background:var(--panel); border:none;
+    color:var(--text); font-size:16px; font-weight:700;}
+  .slideBtn:active{background:var(--accent);}
+  #joystickWrap{display:flex; justify-content:center; padding:6px 0 4px;}
+  #joystick{width:190px; height:190px; border-radius:50%; background:var(--panel);
+    position:relative; touch-action:none; flex-shrink:0;}
+  #joystick.active{background:#20232e;}
+  #joystickKnob{width:74px; height:74px; border-radius:50%; background:var(--accent);
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    box-shadow:0 4px 14px rgba(0,0,0,.4); transition:background .15s;}
+  #joystick.active #joystickKnob{background:var(--danger);}
+  #joystickStatus{text-align:center; color:var(--muted); font-size:12px; padding:4px 10px;}
+
+  /* Screen mirror */
+  #screenView{align-items:center; justify-content:center; background:#000;}
+  #screenImg{max-width:100%; max-height:100%; touch-action:none;}
+  #screenHint{position:absolute; bottom:10px; left:0; right:0; text-align:center; color:var(--muted); font-size:11px;}
+
+  .sensRow{display:flex; align-items:center; gap:10px; padding:0 14px 10px; color:var(--muted); font-size:12px;}
+  .sensRow input{flex:1;}
+
+  /* PIN overlay */
+  #pinOverlay{position:fixed; inset:0; background:rgba(0,0,0,.85); display:none;
+    align-items:center; justify-content:center; z-index:100; flex-direction:column; gap:16px;}
+  #pinOverlay.active{display:flex;}
+  #pinBox{background:var(--panel); border-radius:20px; padding:28px; width:80%; max-width:300px; text-align:center;}
+  #pinBox h2{margin:0 0 6px; font-size:16px;}
+  #pinBox p{color:var(--muted); font-size:12px; margin:0 0 16px;}
+  #pinInput{width:100%; text-align:center; font-size:26px; letter-spacing:10px; padding:12px;
+    border-radius:12px; border:none; background:#0e0f13; color:var(--text); margin-bottom:12px;}
+  #pinSubmit{width:100%; padding:14px; border-radius:12px; border:none; background:var(--accent);
+    color:#fff; font-weight:700; font-size:14px;}
+  #pinError{color:var(--danger); font-size:12px; height:16px; margin-top:8px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>📱 DeX Controller</h1>
+    <div id="statusWrap"><span id="status">connecting…</span><span id="latency"></span></div>
+  </header>
+
+  <nav>
+    <button data-view="pad" class="active">Pad</button>
+    <button data-view="presenter">Presenter</button>
+    <button data-view="media">Media/System</button>
+    <button data-view="screen">Screen</button>
+  </nav>
+
+  <main>
+    <!-- Pad tab: trackpad + keyboard, small switch at top -->
+    <div class="view active" id="padView" style="flex-direction:column;">
+      <div id="padHeader">
+        <div id="modeSwitch">
+          <button data-mode="trackpad" class="active">🖱️ Trackpad</button>
+          <button data-mode="keyboard">⌨️ Keyboard</button>
+        </div>
+      </div>
+      <div id="padBody">
+        <div class="subview active" id="trackpadSub">
+          <div id="trackpad"><span>drag = move · tap = click · long-press = drag<br>2-finger tap = right-click · 2-finger drag = scroll · pinch = zoom</span></div>
+          <div class="sensRow">
+            <span>sensitivity</span>
+            <input type="range" id="sens" min="0.5" max="3" step="0.1" value="1.5">
+          </div>
+          <div class="padrow">
+            <button class="padbtn" id="leftClickBtn">Left Click</button>
+            <button class="padbtn" id="rightClickBtn">Right Click</button>
+          </div>
+        </div>
+        <div class="subview" id="kbSub">
+          <textarea id="typeArea" placeholder="Tap here and type — it's sent live to the PC" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+          <div class="keyrow">
+            <button data-key="enter">Enter</button>
+            <button data-key="backspace">⌫</button>
+            <button data-key="esc">Esc</button>
+            <button data-key="tab">Tab</button>
+          </div>
+          <div class="keyrow">
+            <button data-hotkey="alt,tab">Alt+Tab</button>
+            <button data-hotkey="ctrl,c">Ctrl+C</button>
+            <button data-hotkey="ctrl,v">Ctrl+V</button>
+            <button data-hotkey="ctrl,z">Ctrl+Z</button>
+          </div>
+          <div class="keyrow">
+            <button data-key="up">↑</button>
+            <button data-key="left">←</button>
+            <button data-key="down">↓</button>
+            <button data-key="right">→</button>
+          </div>
+          <div class="keyrow">
+            <button data-sym="1">1</button><button data-sym="2">2</button><button data-sym="3">3</button>
+            <button data-sym="4">4</button><button data-sym="5">5</button>
+          </div>
+          <div class="keyrow">
+            <button data-sym="@">@</button><button data-sym="#">#</button><button data-sym="/">/</button>
+            <button data-sym="-">-</button><button data-sym="_">_</button><button data-sym=":">:</button>
+          </div>
+          <div class="section-title">Quick phrases (tap to send, hold to delete)</div>
+          <div class="macroRow" id="macroRow"></div>
+          <button id="addMacroBtn">+ Add phrase</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Presenter tab: slide clicker + motion pointer -->
+    <div class="view" id="presenterView">
+      <div class="section-title">Slides</div>
+      <div class="slideRow">
+        <button class="slideBtn" data-key="left">⬅️ Prev</button>
+        <button class="slideBtn" data-key="right">Next ➡️</button>
+      </div>
+      <div class="btnRow">
+        <button data-key="f5">▶️ Start Slideshow</button>
+        <button data-key="esc">⏹ End</button>
+      </div>
+
+      <div class="section-title">Joystick Pointer</div>
+      <div id="joystickWrap">
+        <div id="joystick">
+          <div id="joystickKnob"></div>
+        </div>
+      </div>
+      <div id="joystickStatus">Drag the stick to move the cursor — release to stop.</div>
+      <div class="sensRow">
+        <span>speed</span>
+        <input type="range" id="joySens" min="1" max="10" step="0.5" value="5">
+      </div>
+      <div class="padrow">
+        <button class="padbtn" id="joyLeftClick">Left Click</button>
+        <button class="padbtn" id="joyRightClick">Right Click</button>
+      </div>
+
+      <div class="section-title">Extras</div>
+      <div class="btnRow">
+        <button data-key="b">⬛ Black Screen</button>
+        <button data-hotkey="ctrl,l">🔴 Toggle Laser (Ctrl+L)</button>
+      </div>
+    </div>
+
+    <!-- Media / System -->
+    <div class="view" id="mediaView">
+      <div class="section-title">Media</div>
+      <div class="grid">
+        <div class="card" data-media="play_pause">⏯ Play/Pause</div>
+        <div class="card" data-media="mute">🔇 Mute</div>
+        <div class="card" data-media="prev">⏮ Prev</div>
+        <div class="card" data-media="next">⏭ Next</div>
+        <div class="card" data-media="volume_up">🔊 Vol +</div>
+        <div class="card" data-media="volume_down">🔉 Vol −</div>
+      </div>
+      <div class="section-title">Launch</div>
+      <div class="grid3">
+        <div class="card" data-app="browser">🌐 Browser</div>
+        <div class="card" data-app="explorer">📁 Files</div>
+        <div class="card" data-app="terminal">⌨️ Terminal</div>
+        <div class="card" data-app="notepad">📝 Notepad</div>
+        <div class="card" data-app="calculator">🧮 Calc</div>
+        <div class="card" data-system="alt_tab">🔁 Alt+Tab</div>
+      </div>
+      <div class="section-title">Clipboard sync</div>
+      <textarea id="clipArea" placeholder="Pulled/typed text appears here"></textarea>
+      <div class="btnRow">
+        <button id="clipPull">⬇️ Pull from PC</button>
+        <button id="clipPush">⬆️ Push to PC</button>
+      </div>
+      <div class="section-title">System</div>
+      <div class="grid">
+        <div class="card" data-system="lock">🔒 Lock</div>
+        <div class="card danger" data-system="sleep">🌙 Sleep</div>
+      </div>
+    </div>
+
+    <!-- Screen mirror -->
+    <div class="view" id="screenView">
+      <img id="screenImg" alt="screen">
+      <div id="screenHint">tap the screen to click there</div>
+    </div>
+  </main>
+</div>
+
+<div id="pinOverlay">
+  <div id="pinBox">
+    <h2>🔒 Enter PIN</h2>
+    <p>Shown in the server's terminal window</p>
+    <input id="pinInput" inputmode="numeric" maxlength="8" placeholder="••••">
+    <button id="pinSubmit">Unlock</button>
+    <div id="pinError"></div>
+  </div>
+</div>
+
+<script>
+const socket = io({ transports: ["websocket"] });
+const statusEl = document.getElementById("status");
+const latencyEl = document.getElementById("latency");
+const vibrate = (ms) => { if (navigator.vibrate) navigator.vibrate(ms); };
+
+socket.on("connect", () => statusEl.textContent = "● connected");
+socket.on("disconnect", () => { statusEl.textContent = "○ disconnected"; latencyEl.textContent = ""; });
+
+// ---------- PIN gate ----------
+const pinOverlay = document.getElementById("pinOverlay");
+const pinInput = document.getElementById("pinInput");
+const pinError = document.getElementById("pinError");
+
+socket.on("auth_required", () => { pinOverlay.classList.add("active"); pinInput.focus(); });
+socket.on("auth_ok", () => { pinOverlay.classList.remove("active"); pinError.textContent = ""; startPing(); });
+socket.on("auth_fail", () => { pinError.textContent = "Wrong PIN, try again"; pinInput.value = ""; vibrate(50); });
+
+function submitPin() {
+  if (pinInput.value.trim()) socket.emit("auth", { pin: pinInput.value.trim() });
+}
+document.getElementById("pinSubmit").addEventListener("click", submitPin);
+pinInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitPin(); });
+
+// ---------- latency badge ----------
+let pingTimer = null;
+function startPing() {
+  if (pingTimer) return;
+  pingTimer = setInterval(() => socket.emit("ping_test", { t: Date.now() }), 4000);
+}
+socket.on("pong_test", (data) => { latencyEl.textContent = `· ${Date.now() - data.t}ms`; });
+
+// ---------- top-level nav ----------
+const views = { pad: "padView", presenter: "presenterView", media: "mediaView", screen: "screenView" };
+document.querySelectorAll("nav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    Object.values(views).forEach(id => document.getElementById(id).classList.remove("active"));
+    document.getElementById(views[btn.dataset.view]).classList.add("active");
+
+    if (btn.dataset.view === "screen") socket.emit("stream_start");
+    else socket.emit("stream_stop");
+
+    if (btn.dataset.view !== "presenter" && joyActive) stopJoystick();
+  });
+});
+
+// ---------- pad mode switch ----------
+const subviews = { trackpad: "trackpadSub", keyboard: "kbSub" };
+document.querySelectorAll("#modeSwitch button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#modeSwitch button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    Object.values(subviews).forEach(id => document.getElementById(id).classList.remove("active"));
+    document.getElementById(subviews[btn.dataset.mode]).classList.add("active");
+    if (btn.dataset.mode === "keyboard") setTimeout(() => document.getElementById("typeArea").focus(), 50);
+  });
+});
+
+// ---------- trackpad (tap / drag / long-press-drag / 2-finger scroll / pinch-zoom / right-click) ----------
+const pad = document.getElementById("trackpad");
+let sens = parseFloat(document.getElementById("sens").value);
+document.getElementById("sens").addEventListener("input", e => sens = parseFloat(e.target.value));
+
+const MOVE_THRESHOLD = 6;
+const LONG_PRESS_MS = 450;
+const PINCH_THRESHOLD = 12;
+
+let touchState = {};
+let gestureMoved = false;
+let gestureWasTwoFinger = false;
+let lastTap = 0;
+let longPressTimer = null;
+let isDragging = false;
+let twoFingerStartDist = null;
+
+function dist(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+
+pad.addEventListener("touchstart", e => {
+  if (e.touches.length === 1) {
+    gestureMoved = false;
+    gestureWasTwoFinger = false;
+    const t = e.touches[0];
+    touchState[t.identifier] = { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY };
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(() => {
+      if (!gestureMoved && Object.keys(touchState).length === 1) {
+        isDragging = true;
+        vibrate(15);
+        socket.emit("drag_start", {});
+      }
+    }, LONG_PRESS_MS);
+  } else if (e.touches.length === 2) {
+    clearTimeout(longPressTimer);
+    isDragging = false;
+    gestureWasTwoFinger = true;
+    twoFingerStartDist = dist(e.touches[0], e.touches[1]);
+    for (const t of e.touches) {
+      touchState[t.identifier] = { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY };
+    }
+  }
+}, { passive: true });
+
+pad.addEventListener("touchmove", e => {
+  e.preventDefault();
+  if (e.touches.length >= 2) {
+    const d = dist(e.touches[0], e.touches[1]);
+    const deltaDist = d - twoFingerStartDist;
+    const t0 = e.touches[0];
+    const prev0 = touchState[t0.identifier];
+    const centerDx = prev0 ? (t0.clientX - prev0.x) : 0;
+    const centerDy = prev0 ? (t0.clientY - prev0.y) : 0;
+
+    if (Math.abs(deltaDist) > PINCH_THRESHOLD && Math.abs(deltaDist) > Math.hypot(centerDx, centerDy)) {
+      socket.emit("pinch_zoom", { delta: deltaDist > 0 ? 2 : -2 });
+      twoFingerStartDist = d;
+      gestureMoved = true;
+    } else if (Math.hypot(centerDx, centerDy) > MOVE_THRESHOLD) {
+      socket.emit("scroll", { dx: -centerDx * 0.3, dy: -centerDy * 0.3 });
+      gestureMoved = true;
+    }
+    for (const t of e.touches) touchState[t.identifier] = { ...touchState[t.identifier], x: t.clientX, y: t.clientY };
+    return;
+  }
+
+  for (const t of e.changedTouches) {
+    const prev = touchState[t.identifier];
+    if (prev) {
+      const dx = t.clientX - prev.x, dy = t.clientY - prev.y;
+      const d = Math.hypot(t.clientX - prev.startX, t.clientY - prev.startY);
+      if (isDragging || d > MOVE_THRESHOLD || Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        socket.emit("move", { dx, dy, sensitivity: sens });
+      }
+      if (d > MOVE_THRESHOLD) { gestureMoved = true; clearTimeout(longPressTimer); }
+      touchState[t.identifier] = { ...prev, x: t.clientX, y: t.clientY };
+    }
+  }
+}, { passive: false });
+
+pad.addEventListener("touchend", e => {
+  for (const t of e.changedTouches) delete touchState[t.identifier];
+  clearTimeout(longPressTimer);
+
+  if (Object.keys(touchState).length === 0) {
+    if (isDragging) {
+      socket.emit("drag_end", {});
+      isDragging = false;
+    } else if (!gestureMoved) {
+      if (gestureWasTwoFinger) {
+        socket.emit("click", { button: "right" });
+        vibrate(10);
+      } else {
+        const now = Date.now();
+        if (now - lastTap < 280) socket.emit("double_click", {});
+        else socket.emit("click", { button: "left" });
+        lastTap = now;
+        vibrate(8);
+      }
+    }
+    gestureMoved = false;
+    gestureWasTwoFinger = false;
+  }
+}, { passive: true });
+
+document.getElementById("leftClickBtn").addEventListener("click", () => socket.emit("click", { button: "left" }));
+document.getElementById("rightClickBtn").addEventListener("click", () => socket.emit("click", { button: "right" }));
+
+// ---------- keyboard ----------
+const typeArea = document.getElementById("typeArea");
+
+typeArea.addEventListener("beforeinput", (e) => {
+  switch (e.inputType) {
+    case "insertText":
+    case "insertCompositionText":
+    case "insertFromPaste":
+    case "insertReplacementText":
+      if (e.data) socket.emit("type_text", { text: e.data });
+      break;
+    case "insertLineBreak":
+      socket.emit("key", { key: "enter" });
+      break;
+    case "deleteContentBackward":
+      socket.emit("key", { key: "backspace" });
+      break;
+    case "deleteContentForward":
+      socket.emit("key", { key: "delete" });
+      break;
+    default:
+      if (e.data) socket.emit("type_text", { text: e.data });
+  }
+});
+
+typeArea.addEventListener("input", () => {
+  if (typeArea.value.length > 500) typeArea.value = typeArea.value.slice(-50);
+});
+
+document.querySelectorAll("[data-key]").forEach(btn => {
+  btn.addEventListener("click", () => socket.emit("key", { key: btn.dataset.key }));
+});
+document.querySelectorAll("[data-hotkey]").forEach(btn => {
+  btn.addEventListener("click", () => socket.emit("hotkey", { keys: btn.dataset.hotkey.split(",") }));
+});
+document.querySelectorAll("[data-sym]").forEach(btn => {
+  btn.addEventListener("click", () => socket.emit("type_text", { text: btn.dataset.sym }));
+});
+
+// ---------- quick phrase macros (stored locally on this phone) ----------
+const macroRow = document.getElementById("macroRow");
+const defaultMacros = ["Hi, ", "Thanks!", "https://", "sai.prasad@"];
+let macros = JSON.parse(localStorage.getItem("dex_macros") || "null") || defaultMacros;
+
+function renderMacros() {
+  macroRow.innerHTML = "";
+  macros.forEach((text, i) => {
+    const chip = document.createElement("button");
+    chip.className = "macroChip";
+    chip.textContent = text.length > 16 ? text.slice(0, 16) + "…" : text;
+    let pressTimer;
+    chip.addEventListener("touchstart", () => {
+      pressTimer = setTimeout(() => {
+        if (confirm(`Delete phrase "${text}"?`)) {
+          macros.splice(i, 1);
+          localStorage.setItem("dex_macros", JSON.stringify(macros));
+          renderMacros();
+        }
+      }, 600);
+    }, { passive: true });
+    chip.addEventListener("touchend", () => clearTimeout(pressTimer));
+    chip.addEventListener("click", () => socket.emit("type_text", { text }));
+    macroRow.appendChild(chip);
+  });
+}
+renderMacros();
+
+document.getElementById("addMacroBtn").addEventListener("click", () => {
+  const text = prompt("New quick phrase:");
+  if (text) {
+    macros.push(text);
+    localStorage.setItem("dex_macros", JSON.stringify(macros));
+    renderMacros();
+  }
+});
+
+// ---------- media / system / apps ----------
+document.querySelectorAll("[data-media]").forEach(el => {
+  el.addEventListener("click", () => socket.emit("media", { action: el.dataset.media }));
+});
+document.querySelectorAll("[data-system]").forEach(el => {
+  el.addEventListener("click", () => {
+    if (el.dataset.system === "sleep" && !confirm("Put PC to sleep?")) return;
+    socket.emit("system", { action: el.dataset.system });
+  });
+});
+document.querySelectorAll("[data-app]").forEach(el => {
+  el.addEventListener("click", () => socket.emit("launch_app", { app: el.dataset.app }));
+});
+
+// ---------- clipboard sync ----------
+const clipArea = document.getElementById("clipArea");
+document.getElementById("clipPull").addEventListener("click", () => socket.emit("get_clipboard"));
+socket.on("clipboard_data", (data) => { clipArea.value = data.text || ""; });
+document.getElementById("clipPush").addEventListener("click", () => {
+  socket.emit("set_clipboard", { text: clipArea.value });
+});
+
+// ---------- presenter: slide buttons already wired via [data-key]/[data-hotkey] above ----------
+
+// ---------- presenter: joystick pointer ----------
+// A draggable stick beats gyroscope tilting for this: direct, predictable, no
+// hand-shake or awkward-angle issues. Drag away from center to move the cursor
+// continuously in that direction; release and it snaps back and stops. Speed
+// scales with how far you drag, with a response curve so small nudges stay
+// precise while full-deflection drags move fast. Movement sends at a steady
+// batched rate (not per-pixel) so it stays smooth over WiFi.
+const joystick = document.getElementById("joystick");
+const joyKnob = document.getElementById("joystickKnob");
+const joystickStatus = document.getElementById("joystickStatus");
+let joySens = parseFloat(document.getElementById("joySens").value);
+document.getElementById("joySens").addEventListener("input", e => joySens = parseFloat(e.target.value));
+
+const JOY_EXP = 1.3;            // >1 = fine control near center, faster at full deflection
+const JOY_SEND_INTERVAL_MS = 35; // ~28 batched packets/sec
+const JOY_SPEED_MULT = 6;        // base speed scale at max deflection, before the sensitivity slider
+
+let joyActive = false;
+let joyPointerId = null;
+let joyCenterX = 0, joyCenterY = 0, joyMaxRadius = 60;
+let joyVX = 0, joyVY = 0; // normalized -1..1
+let joySendTimer = null;
+
+function joyCurve(v) {
+  const sign = v < 0 ? -1 : 1;
+  return sign * Math.pow(Math.abs(v), JOY_EXP);
+}
+
+function startJoySendLoop() {
+  joySendTimer = setInterval(() => {
+    if (joyVX !== 0 || joyVY !== 0) {
+      socket.emit("move", {
+        dx: joyCurve(joyVX) * joySens * JOY_SPEED_MULT,
+        dy: joyCurve(joyVY) * joySens * JOY_SPEED_MULT,
+        sensitivity: 1,
+      });
+    }
+  }, JOY_SEND_INTERVAL_MS);
+}
+
+function stopJoySendLoop() {
+  clearInterval(joySendTimer);
+  joySendTimer = null;
+}
+
+function updateKnob(offsetX, offsetY) {
+  joyKnob.style.transform = `translate(calc(-50% + ${offsetX}px), calc(-50% + ${offsetY}px))`;
+}
+
+function resetKnob() {
+  joyKnob.style.transform = "translate(-50%, -50%)";
+}
+
+function handleJoyMove(e) {
+  if (!joyActive || e.pointerId !== joyPointerId) return;
+  let dx = e.clientX - joyCenterX;
+  let dy = e.clientY - joyCenterY;
+  const mag = Math.hypot(dx, dy);
+  if (mag > joyMaxRadius) {
+    const scale = joyMaxRadius / mag;
+    dx *= scale;
+    dy *= scale;
+  }
+  updateKnob(dx, dy);
+  joyVX = dx / joyMaxRadius;
+  joyVY = dy / joyMaxRadius;
+}
+
+function stopJoystick() {
+  joyActive = false;
+  joyPointerId = null;
+  joyVX = 0;
+  joyVY = 0;
+  resetKnob();
+  joystick.classList.remove("active");
+  joystickStatus.textContent = "Drag the stick to move the cursor — release to stop.";
+  stopJoySendLoop();
+}
+
+joystick.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  joyPointerId = e.pointerId;
+  joystick.setPointerCapture(joyPointerId);
+  const rect = joystick.getBoundingClientRect();
+  joyCenterX = rect.left + rect.width / 2;
+  joyCenterY = rect.top + rect.height / 2;
+  joyMaxRadius = rect.width / 2 - 37; // stick radius minus knob radius
+  joyActive = true;
+  joystick.classList.add("active");
+  joystickStatus.textContent = "LIVE — drag to move, release to stop.";
+  vibrate(10);
+  startJoySendLoop();
+  handleJoyMove(e);
+});
+joystick.addEventListener("pointermove", handleJoyMove);
+joystick.addEventListener("pointerup", (e) => { if (e.pointerId === joyPointerId) stopJoystick(); });
+joystick.addEventListener("pointercancel", (e) => { if (e.pointerId === joyPointerId) stopJoystick(); });
+
+document.getElementById("joyLeftClick").addEventListener("click", () => socket.emit("click", { button: "left" }));
+document.getElementById("joyRightClick").addEventListener("click", () => socket.emit("click", { button: "right" }));
+
+// ---------- screen mirror ----------
+const screenImg = document.getElementById("screenImg");
+socket.on("frame", (data) => {
+  const blob = new Blob([data], { type: "image/jpeg" });
+  const url = URL.createObjectURL(blob);
+  screenImg.onload = () => URL.revokeObjectURL(url);
+  screenImg.src = url;
+});
+screenImg.addEventListener("click", (e) => {
+  const rect = screenImg.getBoundingClientRect();
+  const x = (e.clientX - rect.left) / rect.width;
+  const y = (e.clientY - rect.top) / rect.height;
+  socket.emit("tap_abs", { x, y });
+});
+</script>
+</body>
+</html>
