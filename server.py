@@ -25,6 +25,7 @@ import secrets
 import socket
 import subprocess
 import platform
+import threading
 import webbrowser
 from functools import wraps
 
@@ -43,6 +44,14 @@ except ImportError:
 
 pyautogui.FAILSAFE = False
 pyautogui.PAUSE = 0
+
+# pyautogui's X11 backend (python-xlib) is NOT thread-safe. flask-socketio's
+# threading mode dispatches each incoming event on its own thread, so rapid
+# events (e.g. a fast trackpad drag firing many "move" events per second) can
+# call into Xlib concurrently and corrupt its request/response sequence,
+# crashing with errors like "Expected reply for request N, but got M."
+# This lock forces all pyautogui calls to happen one at a time.
+gui_lock = threading.Lock()
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(APP_DIR, "static")
@@ -152,26 +161,30 @@ def static_files(path):
 def on_move(data):
     dx = data.get("dx", 0) * data.get("sensitivity", 1.5)
     dy = data.get("dy", 0) * data.get("sensitivity", 1.5)
-    pyautogui.moveRel(dx, dy, duration=0)
+    with gui_lock:
+        pyautogui.moveRel(dx, dy, duration=0)
 
 
 @socketio.on("click")
 @require_auth
 def on_click(data):
-    pyautogui.click(button=data.get("button", "left"))
+    with gui_lock:
+        pyautogui.click(button=data.get("button", "left"))
 
 
 @socketio.on("double_click")
 @require_auth
 def on_double_click(data):
-    pyautogui.doubleClick()
+    with gui_lock:
+        pyautogui.doubleClick()
 
 
 @socketio.on("scroll")
 @require_auth
 def on_scroll(data):
-    pyautogui.hscroll(int(data.get("dx", 0)))
-    pyautogui.scroll(int(data.get("dy", 0)))
+    with gui_lock:
+        pyautogui.hscroll(int(data.get("dx", 0)))
+        pyautogui.scroll(int(data.get("dy", 0)))
 
 
 @socketio.on("pinch_zoom")
@@ -180,21 +193,24 @@ def on_pinch_zoom(data):
     delta = int(data.get("delta", 0))
     if delta == 0:
         return
-    pyautogui.keyDown("ctrl")
-    pyautogui.scroll(delta)
-    pyautogui.keyUp("ctrl")
+    with gui_lock:
+        pyautogui.keyDown("ctrl")
+        pyautogui.scroll(delta)
+        pyautogui.keyUp("ctrl")
 
 
 @socketio.on("drag_start")
 @require_auth
 def on_drag_start(data):
-    pyautogui.mouseDown()
+    with gui_lock:
+        pyautogui.mouseDown()
 
 
 @socketio.on("drag_end")
 @require_auth
 def on_drag_end(data):
-    pyautogui.mouseUp()
+    with gui_lock:
+        pyautogui.mouseUp()
 
 
 @socketio.on("tap_abs")
@@ -203,8 +219,9 @@ def on_tap_abs(data):
     """Absolute-position tap, used by the screen-mirror view."""
     x = int(data.get("x", 0) * screen_w)
     y = int(data.get("y", 0) * screen_h)
-    pyautogui.moveTo(x, y, duration=0)
-    pyautogui.click()
+    with gui_lock:
+        pyautogui.moveTo(x, y, duration=0)
+        pyautogui.click()
 
 
 # ============================================================
@@ -214,7 +231,8 @@ def on_tap_abs(data):
 @socketio.on("type_text")
 @require_auth
 def on_type_text(data):
-    pyautogui.typewrite(data.get("text", ""), interval=0)
+    with gui_lock:
+        pyautogui.typewrite(data.get("text", ""), interval=0)
 
 
 @socketio.on("key")
@@ -222,7 +240,8 @@ def on_type_text(data):
 def on_key(data):
     key = data.get("key")
     if key:
-        pyautogui.press(key)
+        with gui_lock:
+            pyautogui.press(key)
 
 
 @socketio.on("hotkey")
@@ -230,7 +249,8 @@ def on_key(data):
 def on_hotkey(data):
     keys = data.get("keys", [])
     if keys:
-        pyautogui.hotkey(*keys)
+        with gui_lock:
+            pyautogui.hotkey(*keys)
 
 
 # ============================================================
@@ -247,7 +267,8 @@ def on_media(data):
     }
     key = mapping.get(data.get("action"))
     if key:
-        pyautogui.press(key)
+        with gui_lock:
+            pyautogui.press(key)
 
 
 @socketio.on("system")
@@ -268,9 +289,11 @@ def on_system(data):
         else:
             run_quiet(["systemctl", "suspend"])
     elif action == "esc":
-        pyautogui.press("esc")
+        with gui_lock:
+            pyautogui.press("esc")
     elif action == "alt_tab":
-        pyautogui.hotkey("alt", "tab")
+        with gui_lock:
+            pyautogui.hotkey("alt", "tab")
 
 
 def launch(app_key):
