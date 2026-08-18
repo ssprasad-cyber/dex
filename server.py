@@ -10,9 +10,11 @@ Quick start:
     pip install -r requirements.txt
     python server.py
 
-Security: a random 4-digit PIN is generated and printed each run — your
-phone must enter it once per connection before any control commands work.
-Disable with DEX_PIN=off, or fix it with DEX_PIN=1234.
+Security: a random 4-digit PIN is generated and printed each run — a phone
+enters it once, then is remembered as a trusted device (no PIN needed again
+until it explicitly "forgets" itself, or the server restarts). Repeated
+wrong PINs trigger a growing lockout per source IP. Disable the PIN with
+DEX_PIN=off, or fix it with DEX_PIN=1234.
 
 Motion pointer (Presenter tab) needs a browser "secure context." See
 README.md for the recommended fix (a one-time Chrome flag, no server
@@ -26,6 +28,7 @@ import socket
 import subprocess
 import platform
 import threading
+import time
 import webbrowser
 from functools import wraps
 
@@ -65,7 +68,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 screen_w, screen_h = pyautogui.size()
 
 # ============================================================
-# Auth (PIN gate)
+# Auth (PIN gate, brute-force lockout, trusted-device tokens)
 # ============================================================
 
 _raw_pin = os.environ.get("DEX_PIN")
@@ -80,6 +83,22 @@ else:
     PIN_ENABLED = True
 
 authenticated_sids = set()
+
+# Trusted-device tokens: once a phone enters the correct PIN, it's issued a
+# long random token it can present on future connections to skip the PIN
+# entirely, until it explicitly "forgets" (or the server restarts, since
+# this is intentionally in-memory-only — a restart forgets every device,
+# which is a reasonable, simple default).
+trusted_tokens = {}  # token -> {"created": ts, "last_used": ts}
+
+# Brute-force lockout, tracked per source IP (not per socket session, since
+# a session id resets on every reconnect and would let an attacker bypass a
+# per-session limit just by reconnecting). Exponential backoff: lockout
+# duration doubles each time the limit is hit again, capped at 1 hour.
+MAX_ATTEMPTS = 5
+BASE_LOCKOUT_SECONDS = 30
+MAX_LOCKOUT_SECONDS = 3600
+_failed_attempts = {}  # ip -> {"count": int, "locked_until": ts, "lockout_seconds": int}
 
 
 def require_auth(f):
@@ -97,7 +116,10 @@ def handle_connect():
         authenticated_sids.add(request.sid)
         emit("auth_ok")
     else:
-        emit("auth_required")
+        # Ask the client to try its saved trusted-device token first; it
+        # falls back to showing the PIN screen if it has none or the
+        # server says the token's no longer valid.
+        emit("auth_check")
 
 
 @socketio.on("disconnect")
@@ -105,13 +127,58 @@ def handle_disconnect():
     authenticated_sids.discard(request.sid)
 
 
+@socketio.on("auth_token")
+def handle_auth_token(data):
+    token = (data or {}).get("token")
+    if token and token in trusted_tokens:
+        trusted_tokens[token]["last_used"] = time.time()
+        authenticated_sids.add(request.sid)
+        emit("auth_ok", {"token": token})
+    else:
+        emit("auth_required")
+
+
 @socketio.on("auth")
 def handle_auth(data):
-    if data.get("pin") == DEX_PIN:
+    ip = request.remote_addr or "unknown"
+    now = time.time()
+    entry = _failed_attempts.get(ip)
+
+    if entry and now < entry["locked_until"]:
+        emit("auth_locked", {"seconds": int(entry["locked_until"] - now)})
+        return
+
+    if (data or {}).get("pin") == DEX_PIN:
+        _failed_attempts.pop(ip, None)
+        token = secrets.token_urlsafe(32)
+        trusted_tokens[token] = {"created": now, "last_used": now}
         authenticated_sids.add(request.sid)
-        emit("auth_ok")
+        emit("auth_ok", {"token": token})
+        return
+
+    if entry is None:
+        entry = {"count": 0, "locked_until": 0, "lockout_seconds": BASE_LOCKOUT_SECONDS}
+    entry["count"] += 1
+
+    if entry["count"] >= MAX_ATTEMPTS:
+        entry["locked_until"] = now + entry["lockout_seconds"]
+        lockout_seconds = entry["lockout_seconds"]
+        entry["lockout_seconds"] = min(entry["lockout_seconds"] * 2, MAX_LOCKOUT_SECONDS)
+        entry["count"] = 0
+        _failed_attempts[ip] = entry
+        emit("auth_locked", {"seconds": lockout_seconds})
     else:
-        emit("auth_fail")
+        _failed_attempts[ip] = entry
+        emit("auth_fail", {"attempts_left": MAX_ATTEMPTS - entry["count"]})
+
+
+@socketio.on("forget_device")
+def handle_forget_device(data):
+    token = (data or {}).get("token")
+    if token:
+        trusted_tokens.pop(token, None)
+    authenticated_sids.discard(request.sid)
+    emit("auth_required")
 
 
 # ============================================================

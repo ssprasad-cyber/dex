@@ -254,6 +254,10 @@
         <div class="card" data-system="lock">🔒 Lock</div>
         <div class="card danger" data-system="sleep">🌙 Sleep</div>
       </div>
+      <div class="section-title">Security</div>
+      <div class="btnRow">
+        <button id="forgetDeviceBtn">🚪 Forget this device</button>
+      </div>
     </div>
 
     <!-- Screen mirror -->
@@ -283,20 +287,78 @@ const vibrate = (ms) => { if (navigator.vibrate) navigator.vibrate(ms); };
 socket.on("connect", () => statusEl.textContent = "● connected");
 socket.on("disconnect", () => { statusEl.textContent = "○ disconnected"; latencyEl.textContent = ""; });
 
-// ---------- PIN gate ----------
+// ---------- PIN gate + trusted-device tokens + lockout ----------
 const pinOverlay = document.getElementById("pinOverlay");
 const pinInput = document.getElementById("pinInput");
 const pinError = document.getElementById("pinError");
+const pinSubmit = document.getElementById("pinSubmit");
+const TOKEN_KEY = "dex_trusted_token";
 
-socket.on("auth_required", () => { pinOverlay.classList.add("active"); pinInput.focus(); });
-socket.on("auth_ok", () => { pinOverlay.classList.remove("active"); pinError.textContent = ""; startPing(); });
-socket.on("auth_fail", () => { pinError.textContent = "Wrong PIN, try again"; pinInput.value = ""; vibrate(50); });
+// Server says "check whether you already have a trusted-device token before
+// showing the PIN screen" — this is what makes reconnects skip the PIN.
+socket.on("auth_check", () => {
+  const saved = localStorage.getItem(TOKEN_KEY);
+  if (saved) socket.emit("auth_token", { token: saved });
+  else showPinScreen();
+});
+
+socket.on("auth_required", () => showPinScreen());
+
+socket.on("auth_ok", (data) => {
+  pinOverlay.classList.remove("active");
+  pinError.textContent = "";
+  if (data && data.token) localStorage.setItem(TOKEN_KEY, data.token);
+  startPing();
+});
+
+socket.on("auth_fail", (data) => {
+  const left = data && data.attempts_left;
+  pinError.textContent = left ? `Wrong PIN — ${left} attempt(s) left` : "Wrong PIN, try again";
+  pinInput.value = "";
+  vibrate(50);
+});
+
+let lockoutTimer = null;
+socket.on("auth_locked", (data) => {
+  let remaining = (data && data.seconds) || 30;
+  pinSubmit.disabled = true;
+  clearInterval(lockoutTimer);
+  const tick = () => {
+    pinError.textContent = remaining > 0
+      ? `Too many attempts — try again in ${remaining}s`
+      : "You can try again now";
+    if (remaining <= 0) { clearInterval(lockoutTimer); pinSubmit.disabled = false; }
+    remaining--;
+  };
+  tick();
+  lockoutTimer = setInterval(tick, 1000);
+  pinInput.value = "";
+  vibrate([50, 60, 50]);
+});
+
+function showPinScreen() {
+  pinOverlay.classList.add("active");
+  pinInput.focus();
+}
 
 function submitPin() {
-  if (pinInput.value.trim()) socket.emit("auth", { pin: pinInput.value.trim() });
+  if (pinInput.value.trim() && !pinSubmit.disabled) {
+    socket.emit("auth", { pin: pinInput.value.trim() });
+  }
 }
-document.getElementById("pinSubmit").addEventListener("click", submitPin);
+pinSubmit.addEventListener("click", submitPin);
 pinInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitPin(); });
+
+// "Forget this device" — clears the local token and tells the server to
+// revoke it too, so the next connection (this device or anyone who somehow
+// got the token) requires the PIN again.
+document.getElementById("forgetDeviceBtn").addEventListener("click", () => {
+  if (!confirm("Forget this device? You'll need to enter the PIN again next time.")) return;
+  const token = localStorage.getItem(TOKEN_KEY);
+  socket.emit("forget_device", { token });
+  localStorage.removeItem(TOKEN_KEY);
+  location.reload();
+});
 
 // ---------- latency badge ----------
 let pingTimer = null;
