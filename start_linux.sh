@@ -8,11 +8,9 @@ else
     source venv/bin/activate
 fi
 
-# HTTPS is OFF by default. Everything works over plain HTTP except the
-# Presenter tab's motion pointer, which needs a "secure context." The
-# recommended fix for that is the Chrome flag trick in README.md (no
-# changes needed here). If you'd rather use HTTPS mode instead, uncomment
-# the line below.
+# HTTPS is OFF by default. Everything works over plain HTTP, but typed
+# text/clipboard travel unencrypted on the WiFi network. See README.md
+# for how to turn on DEX_HTTPS=1 for encrypted traffic.
 # export DEX_HTTPS=1
 
 python server.py

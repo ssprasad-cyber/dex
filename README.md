@@ -74,29 +74,20 @@ sudo systemctl enable --now dex-controller.service
 4. Add it to your home screen (browser menu → "Add to Home Screen") so it opens
    full-screen like an app, with one tap, from then on.
 
-## Motion pointer needs a "secure context" (one-time browser setting)
-Phone browsers block motion-sensor access (`deviceorientation`) over plain HTTP for
-privacy reasons — everything else in the app works fine over plain HTTP regardless,
-but the **Presenter tab's motion pointer specifically won't move** unless the
-connection counts as "secure." The simplest, most reliable way to get that:
+## HTTPS / encrypted traffic (optional but recommended)
+By default the server runs over plain HTTP. That's fine for basic use, but everything
+you type on the Keyboard tab (including passwords, if you ever use it that way) and
+anything pulled/pushed via clipboard sync travels as plaintext — visible to anyone
+else on the same WiFi network with a packet sniffer. `DEX_HTTPS=1` fixes this via a
+small built-in TLS proxy (`tls_proxy.py`) that encrypts everything, including the
+WebSocket traffic the app relies on.
 
-### Recommended: whitelist the address in Chrome (no server changes needed)
-1. On the phone, open Chrome and go to:
-   `chrome://flags/#unsafely-treat-insecure-origin-as-secure`
-2. In the text box, enter your server's exact address, e.g. `http://192.168.0.104:8765`
-   (match the IP:port shown in the server's terminal banner — plain `http`, not `https`).
-3. Set the flag dropdown to **Enabled**, tap **Relaunch**.
-4. Reopen the DeX Controller page over plain `http://` as usual — the motion pointer
-   will now work. (Safari on iPhone has no equivalent flag; iPhone users need the
-   HTTPS route below instead.)
+This replaced an earlier approach (handing a cert straight to Flask's dev server),
+which could hang indefinitely on some Windows setups — the current design runs the
+TLS handshake on its own thread per connection, completely separate from the actual
+app server, so a stuck handshake can't freeze anything else and Ctrl+C always works.
 
-### Alternative: run the server over HTTPS
-The server also supports `DEX_HTTPS=1`, which generates a self-signed certificate
-(once, saved as `cert.pem`/`key.pem` next to `server.py`) and serves over HTTPS. This
-works well on Linux/Mac. **On some Windows setups this has been flaky** — the
-built-in Python dev server can occasionally hang on the SSL handshake, requiring you
-to close the terminal / End Task `python.exe` in Task Manager to recover. If you hit
-that, use the Chrome flag method above instead. To try it:
+To enable it:
 ```
 pip install cryptography
 ```
@@ -106,10 +97,11 @@ Then, depending on your terminal:
 - **Linux/Mac**: `DEX_HTTPS=1 python server.py`
 
 The first time you open the `https://...` URL, the browser shows a "connection not
-private" warning — expected for a self-signed cert on your own LAN. Tap
-**Advanced → Proceed** (Android/Chrome) or **Show Details → visit this website**
-(iPhone/Safari) once; it won't ask again on that phone. On iPhone, the first tap of
-"Enable Motion Pointer" also triggers an iOS motion-permission prompt — allow it.
+private" warning — expected for a self-signed cert on your own LAN, generated once
+and reused (saved as `cert.pem`/`key.pem` next to `server.py` — delete those two
+files if you ever want a fresh cert). Tap **Advanced → Proceed** (Android/Chrome) or
+**Show Details → visit this website** (iPhone/Safari) once; it won't ask again on
+that phone.
 
 ## USB connection (optional, no WiFi needed)
 True zero-tool USB control isn't possible — some bridge is required. The lightest

@@ -16,9 +16,10 @@ until it explicitly "forgets" itself, or the server restarts). Repeated
 wrong PINs trigger a growing lockout per source IP. Disable the PIN with
 DEX_PIN=off, or fix it with DEX_PIN=1234.
 
-Motion pointer (Presenter tab) needs a browser "secure context." See
-README.md for the recommended fix (a one-time Chrome flag, no server
-changes) or the optional DEX_HTTPS=1 mode.
+Traffic is plain HTTP by default — fine for most home networks, but typed
+text and clipboard content are visible to anyone else on the same WiFi.
+Run with DEX_HTTPS=1 to encrypt everything via a local TLS proxy (see
+README.md for details and the one-time browser certificate warning).
 """
 
 import io
@@ -179,6 +180,83 @@ def handle_forget_device(data):
         trusted_tokens.pop(token, None)
     authenticated_sids.discard(request.sid)
     emit("auth_required")
+
+
+# ------------------------------------------------------------
+# Pairing-by-approval: an alternative to typing the PIN. The phone
+# requests pairing, the server generates a one-time code and shows it
+# ONLY on that phone, and whoever is physically at the PC reads that
+# code (over voice, a glance at the screen, etc.) and types it into
+# the server's terminal to approve. This proves someone with real
+# access to the PC approved the new device, without ever needing to
+# know or type the PIN.
+# ------------------------------------------------------------
+
+PAIRING_CODE_TTL = 120  # seconds a pairing code stays valid
+pending_pairing_requests = {}  # request_id -> {"code": str, "sid": sid, "created": ts}
+
+
+def _sweep_expired_pairing_requests():
+    now = time.time()
+    for rid in list(pending_pairing_requests.keys()):
+        if now - pending_pairing_requests[rid]["created"] > PAIRING_CODE_TTL:
+            pending_pairing_requests.pop(rid, None)
+
+
+@socketio.on("request_pairing")
+def handle_request_pairing(data=None):
+    _sweep_expired_pairing_requests()
+    code = f"{secrets.randbelow(1000000):06d}"
+    req_id = secrets.token_hex(4)
+    pending_pairing_requests[req_id] = {"code": code, "sid": request.sid, "created": time.time()}
+    emit("pairing_code", {"code": code, "expires_in": PAIRING_CODE_TTL})
+    print()
+    print("  📱 A phone wants to pair without the PIN.")
+    print("  If that's you (or someone you trust), read the code shown on")
+    print("  their phone and type it below, then press Enter to approve:")
+    print("  > ", end="", flush=True)
+
+
+@socketio.on("cancel_pairing")
+def handle_cancel_pairing(data=None):
+    for rid in list(pending_pairing_requests.keys()):
+        if pending_pairing_requests[rid]["sid"] == request.sid:
+            pending_pairing_requests.pop(rid, None)
+
+
+def approve_pairing_code(code):
+    """Called from the terminal-input listener thread (not a socket handler,
+    so no request context — use socketio.emit(..., to=sid) instead of the
+    context-bound emit())."""
+    _sweep_expired_pairing_requests()
+    match_id = None
+    for rid, info in pending_pairing_requests.items():
+        if info["code"] == code:
+            match_id = rid
+            break
+    if match_id is None:
+        print("  ✗ No pending pairing request matches that code (it may have expired).")
+        return
+    info = pending_pairing_requests.pop(match_id)
+    now = time.time()
+    token = secrets.token_urlsafe(32)
+    trusted_tokens[token] = {"created": now, "last_used": now}
+    authenticated_sids.add(info["sid"])
+    socketio.emit("auth_ok", {"token": token}, to=info["sid"])
+    print("  ✓ Device approved and trusted.")
+
+
+def stdin_pairing_listener():
+    """Runs in a daemon thread so typing pairing-approval codes into the
+    terminal doesn't block the server's own event loop."""
+    while True:
+        try:
+            line = input()
+        except (EOFError, OSError):
+            break
+        code = line.strip()
+        if code:
+            approve_pairing_code(code)
 
 
 # ============================================================
@@ -520,11 +598,14 @@ def print_banner():
     print(f"  DeX Controller server running  ({OS_NAME})")
     print(f"  Open on your phone: {url}")
     if USE_HTTPS:
-        print("  (self-signed cert — your phone will warn 'not secure',")
-        print("   tap Advanced -> Proceed once. Needed for the laser pointer.)")
+        print("  Traffic is encrypted (self-signed cert via a local TLS proxy).")
+        print("  Your phone will warn 'not secure' the first time — that's")
+        print("  expected for a self-signed cert on your own LAN. Tap")
+        print("  Advanced -> Proceed once and it won't ask again.")
     else:
-        print("  Motion pointer (Presenter tab) needs a secure context — see")
-        print("  README.md for the one-time Chrome flag fix, or run with DEX_HTTPS=1.")
+        print("  Traffic is NOT encrypted — typed text/clipboard are visible")
+        print("  to anyone else on this WiFi network. Run with DEX_HTTPS=1 to")
+        print("  encrypt it (see README.md).")
     if PIN_ENABLED:
         print(f"  PIN required: {DEX_PIN}   (set DEX_PIN=off to disable)")
     else:
@@ -544,9 +625,25 @@ def print_banner():
 
 if __name__ == "__main__":
     print_banner()
+    if PIN_ENABLED:
+        threading.Thread(target=stdin_pairing_listener, daemon=True).start()
+
     if USE_HTTPS:
         cert_path, key_path = ensure_cert()
-        ssl_context = (cert_path, key_path)
+        internal_port = PORT + 1
+        # The Flask/SocketIO app itself never changes behavior here — it just
+        # binds to localhost only (unreachable from the network) instead of
+        # 0.0.0.0, running the exact same plain-HTTP code path that's already
+        # proven stable. A small TLS proxy (tls_proxy.py) listens on the real
+        # public port, handles the TLS handshake per-connection on its own
+        # thread, and forwards decrypted bytes to this internal port. See
+        # tls_proxy.py for why this avoids the earlier Windows hang.
+        from tls_proxy import run_tls_proxy
+        threading.Thread(
+            target=run_tls_proxy,
+            args=(PORT, internal_port, cert_path, key_path),
+            daemon=True,
+        ).start()
+        socketio.run(app, host="127.0.0.1", port=internal_port, allow_unsafe_werkzeug=True)
     else:
-        ssl_context = None
-    socketio.run(app, host="0.0.0.0", port=PORT, allow_unsafe_werkzeug=True, ssl_context=ssl_context)
+        socketio.run(app, host="0.0.0.0", port=PORT, allow_unsafe_werkzeug=True)

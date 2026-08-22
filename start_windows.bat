@@ -8,11 +8,9 @@ if not exist venv (
     call venv\Scripts\activate.bat
 )
 
-rem HTTPS is OFF by default. Everything works over plain HTTP except the
-rem Presenter tab's motion pointer, which needs a "secure context." The
-rem recommended fix for that is the Chrome flag trick in README.md (no
-rem changes needed here). If you'd rather use HTTPS mode instead, uncomment
-rem the line below.
+rem HTTPS is OFF by default. Everything works over plain HTTP, but typed
+rem text/clipboard travel unencrypted on the WiFi network. See README.md
+rem for how to turn on DEX_HTTPS=1 for encrypted traffic.
 rem set DEX_HTTPS=1
 
 python server.py
