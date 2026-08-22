@@ -24,9 +24,12 @@ README.md for details and the one-time browser certificate warning).
 
 import io
 import os
+import re
 import secrets
+import shutil
 import socket
 import subprocess
+import sys
 import platform
 import threading
 import time
@@ -587,6 +590,106 @@ def ensure_cert():
 
 
 # ============================================================
+# Firewall check (the port/firewall friction from earlier testing)
+# ============================================================
+
+def _parse_ufw_allowed_ports(status_output):
+    """Extract distinct TCP port numbers ufw already allows, from lines like
+    '24800    ALLOW    Anywhere' or '24800/tcp    ALLOW   Anywhere'. Used only
+    to *inform* the user of an alternative — never to silently pick one for
+    them (see the big caveat printed alongside it)."""
+    ports = set()
+    for line in status_output.splitlines():
+        match = re.match(r"^(\d{2,5})(?:/tcp)?\s+ALLOW\b", line.strip())
+        if match:
+            port = match.group(1)
+            if port != str(PORT):
+                ports.add(port)
+    return sorted(ports, key=int)
+
+
+def check_firewall_linux():
+    """If ufw is active and doesn't allow our port, offer to fix it — instead
+    of a user having to know ufw exists at all, let alone the right command."""
+    if not shutil.which("ufw"):
+        return  # not installed, nothing to check
+
+    try:
+        # Deliberately NOT prefixed with sudo: this is just a read, and most
+        # systems require root even to read ufw's status. If that's the case
+        # here, we simply can't tell — better to stay silent than to demand
+        # a password on every single startup just to check.
+        result = subprocess.run(["ufw", "status"], capture_output=True,
+                                 text=True, timeout=5)
+        status_output = result.stdout + result.stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return
+
+    if "Status: active" not in status_output:
+        return  # firewall not active, or we couldn't read it — nothing to do
+    if str(PORT) in status_output:
+        return  # already allowed
+
+    print()
+    print(f"  ⚠  ufw (firewall) is active and does not allow port {PORT}.")
+    print(f"     Your phone won't be able to reach this server until it's allowed.")
+
+    already_open = _parse_ufw_allowed_ports(status_output)
+    if already_open:
+        print(f"     (ufw already allows: {', '.join(already_open)} — you COULD reuse one")
+        print(f"      of those via DEX_PORT=<port>, but only if nothing else is currently")
+        print(f"      using it; port number isn't a security control here either way, since")
+        print(f"      the PIN/lockout/encryption already do that job. A dedicated port avoids")
+        print(f"      colliding with whatever else that port was originally opened for.)")
+
+    cmd = ["sudo", "ufw", "allow", f"{PORT}/tcp"]
+    cmd_str = " ".join(cmd)
+
+    if sys.stdin.isatty():
+        try:
+            answer = input(f"  Run '{cmd_str}' now? [Y/n]: ").strip().lower()
+        except (EOFError, OSError):
+            answer = "n"
+        if answer in ("", "y", "yes"):
+            print("  Running (you may be asked for your password)...")
+            try:
+                result = subprocess.run(cmd, timeout=30)
+                if result.returncode == 0:
+                    print("  ✓ Firewall rule added.")
+                else:
+                    print(f"  ✗ Couldn't add it automatically. Run manually: {cmd_str}")
+            except (OSError, subprocess.TimeoutExpired):
+                print(f"  ✗ Couldn't add it automatically. Run manually: {cmd_str}")
+        else:
+            print(f"  Skipped. If your phone can't connect, run manually: {cmd_str}")
+    else:
+        # Not an interactive terminal (e.g. launched from a service/script
+        # that redirected stdin) — just tell them, don't block on input().
+        print(f"  Run this manually: {cmd_str}")
+    print()
+
+
+def check_firewall_windows():
+    """Windows usually shows its own 'Allow access?' popup the first time the
+    server accepts a connection. This is just a heads-up + copy-pasteable
+    fallback command for when that popup was dismissed or never appeared."""
+    print()
+    print("  Note: Windows may show a firewall permission popup the first time")
+    print("  a phone connects — click 'Allow access' if so. If your phone still")
+    print("  can't connect, run this in an Admin PowerShell:")
+    print(f'    netsh advfirewall firewall add rule name="DeX Controller" '
+          f'dir=in action=allow protocol=TCP localport={PORT}')
+    print()
+
+
+def check_firewall():
+    if OS_NAME == "Linux":
+        check_firewall_linux()
+    elif OS_NAME == "Windows":
+        check_firewall_windows()
+
+
+# ============================================================
 # Startup banner + QR code
 # ============================================================
 
@@ -625,6 +728,10 @@ def print_banner():
 
 if __name__ == "__main__":
     print_banner()
+    check_firewall()
+    # Run the firewall check (which may read one line from stdin for the y/n
+    # prompt) BEFORE starting the pairing listener thread below — both would
+    # otherwise be reading from stdin concurrently, which is a race.
     if PIN_ENABLED:
         threading.Thread(target=stdin_pairing_listener, daemon=True).start()
 

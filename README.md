@@ -66,6 +66,14 @@ sudo cp dex-controller.service /etc/systemd/system/
 sudo systemctl enable --now dex-controller.service
 ```
 
+## Firewall
+On Linux, if `ufw` is active and blocking the port, the server detects this on
+startup and offers to fix it for you (runs `sudo ufw allow <port>/tcp` with your
+confirmation — you'll be prompted for your password). If it can't detect or fix it
+automatically, it prints the exact command to run yourself. On Windows, the OS
+usually shows its own "Allow access?" popup the first time a phone connects — accept
+that, or see the terminal output for a manual fallback command if it was missed.
+
 ## Connect from your phone
 1. Make sure the phone is on the **same WiFi network** as the PC.
 2. Scan the QR code printed in the terminal, or type the URL shown
